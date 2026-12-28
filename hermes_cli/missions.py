@@ -460,7 +460,13 @@ class MissionStore:
             raise ValueError(f"illegal mission transition: {current.status} -> {status}")
         now = _now()
         with self._connect() as conn:
-            conn.execute("UPDATE missions SET status = ?, updated_at = ? WHERE mission_id = ?", (status, now, mission_id))
+            # A concurrent cancellation must not be overwritten by a stale transition.
+            result = conn.execute(
+                "UPDATE missions SET status = ?, updated_at = ? WHERE mission_id = ? AND status = ?",
+                (status, now, mission_id, current.status),
+            )
+            if result.rowcount != 1:
+                raise ValueError("mission status changed during transition")
         event_type = {
             "active": "mission_resumed",
             "paused": "mission_paused",
